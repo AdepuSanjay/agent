@@ -17,7 +17,9 @@ dotenv.config();
 const app = express();
 const port = Number(process.env.PORT || 8000);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const storageRoot = path.resolve(process.env.LOCAL_STORAGE_PATH || path.join(__dirname, 'storage'));
+const storageRoot = process.env.VERCEL
+  ? path.join('/tmp', 'accreditation-evidence-storage')
+  : path.resolve(process.env.LOCAL_STORAGE_PATH || path.join(__dirname, 'storage'));
 const jwtSecret = process.env.SECRET_KEY || 'dev-insecure-secret-key-change-in-production-32chars';
 const allowedMimeTypes = (process.env.ALLOWED_MIME_TYPES || 'application/pdf,image/jpeg,image/png,image/webp,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   .split(',').map((item) => item.trim().toLowerCase());
@@ -538,7 +540,6 @@ app.use((error, _req, res, _next) => {
 async function initialize() {
   if (!initializationPromise) {
     initializationPromise = (async () => {
-      await fs.mkdir(storageRoot, { recursive: true });
       await mongoClient.connect();
       db = mongoClient.db(process.env.MONGODB_DB_NAME || 'accreditation_evidence_db');
       await ensureIndexes();
