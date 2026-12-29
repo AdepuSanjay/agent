@@ -10,6 +10,7 @@ import jsonwebtoken from 'jsonwebtoken';
 import multer from 'multer';
 import { MongoClient, ObjectId } from 'mongodb';
 import { MemoryMongoClient } from './memory-db.js';
+import { diagnoseWhatsAppCredentials, sendWhatsAppText } from './app/services/whatsapp.js';
 import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 
@@ -26,7 +27,7 @@ const allowedMimeTypes = (process.env.ALLOWED_MIME_TYPES || 'application/pdf,ima
 const roles = { admin: 'admin', principal: 'principal', iqac: 'iqac_coordinator', department: 'department_coordinator' };
 const globalViewRoles = [roles.admin, roles.principal, roles.iqac];
 const approverRoles = [roles.admin, roles.iqac];
-const sensitiveSettings = ['ai_api_key', 'whatsapp_access_token', 'whatsapp_verify_token'];
+const sensitiveSettings = ['ai_api_key', 'whatsapp_access_token', 'whatsapp_verify_token', 'whatsapp_app_secret'];
 const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017';
 const mongoClient = mongoUri.startsWith('memory://')
   ? new MemoryMongoClient()
@@ -526,6 +527,23 @@ route('post', '/whatsapp/webhook', async (req, res, next) => {
     }
     res.json({ status: 'accepted' });
   } catch (error) { next(error); }
+});
+route('get', '/whatsapp/diagnostics', ...requireAuth(allow(roles.admin, roles.iqac)), async (_req, res) => {
+  const result = await diagnoseWhatsAppCredentials(process.env);
+  const status = result.diagnosis === 'missing_configuration' || result.diagnosis === 'invalid_configuration'
+    ? 503
+    : result.diagnosis === 'network_error' ? 502 : 200;
+  res.status(status).json(result);
+});
+route('post', '/whatsapp/send', ...requireAuth(allow(roles.admin, roles.iqac)), async (req, res) => {
+  const recipient = String(req.body.to || '').trim();
+  const to = recipient.replace(/\D/g, '');
+  const message = String(req.body.message || '').trim();
+  if (!/^[+\d\s().-]+$/.test(recipient) || !/^\d{8,15}$/.test(to)) return res.status(400).json({ success: false, error: 'Provide a recipient number with country code (8-15 digits).' });
+  if (!message || message.length > 4096) return res.status(400).json({ success: false, error: 'Message must contain 1-4096 characters.' });
+  const result = await sendWhatsAppText({ to, message }, process.env);
+  const status = result.success ? 200 : result.diagnosis === 'missing_configuration' || result.diagnosis === 'invalid_configuration' ? 503 : 502;
+  res.status(status).json(result);
 });
 route('get', '/whatsapp/status', ...requireAuth(allow(roles.admin, roles.iqac)), async (_req, res) => res.json({ configured: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN), webhook_path: '/api/whatsapp/webhook', recent_messages: serializeMany(await collection('whatsapp_messages').find().sort(sortNewest).limit(20).toArray()) }));
 

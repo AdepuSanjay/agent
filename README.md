@@ -2,7 +2,7 @@
 
 A full-stack college accreditation evidence management platform built with **React.js**, **Node.js/Express**, and **MongoDB**, with configurable integration settings for WhatsApp Cloud API, Vision LLM AI, OCR, and Cloudinary.
 
-Staff can upload evidence through the portal, and the Express API supports evidence review, criteria management, reporting, and department-scoped access. The WhatsApp webhook currently records incoming message events only; it does not import attachments or create evidence. OCR/LLM extraction and outbound WhatsApp messaging are not yet implemented in the Node.js backend, so uploaded evidence requires manual review and reminder attempts are logged but not sent. See [DOCUMENTATION.md](DOCUMENTATION.md) for WhatsApp setup/testing and the current implementation status.
+Staff can upload evidence through the portal, and the Express API supports evidence review, criteria management, reporting, and department-scoped access. The backend verifies WhatsApp webhooks, records inbound message events, provides authenticated Meta token diagnostics, and can send an explicitly requested text message. It does not import WhatsApp attachments into evidence or automatically dispatch reminders. OCR/LLM extraction is not yet implemented, so uploaded evidence requires manual review. See [DOCUMENTATION.md](DOCUMENTATION.md) for local/Vercel configuration, API usage, and testing steps.
 
 ---
 
@@ -65,6 +65,8 @@ All credentials are read strictly from environment variables (`backend/.env`) or
 
 ### WhatsApp Cloud API (Meta Graph API)
 Set in `backend/.env`:
+- `WHATSAPP_API_BASE_URL` (default `https://graph.facebook.com`)
+- `WHATSAPP_API_VERSION` (default `v23.0`; use a currently supported version)
 - `WHATSAPP_PHONE_NUMBER_ID`
 - `WHATSAPP_ACCESS_TOKEN`
 - `WHATSAPP_VERIFY_TOKEN`
@@ -72,6 +74,11 @@ Set in `backend/.env`:
 
 Configure your Meta webhook URL to:
 `https://<your-public-domain>/api/whatsapp/webhook`
+
+Set these variables separately in the Vercel backend project's Environment Variables for production; local `.env` values are not deployed. Admin/IQAC users can validate credentials with `GET /api/whatsapp/diagnostics` and explicitly send text with `POST /api/whatsapp/send`. Diagnostics never send messages. See [DOCUMENTATION.md](DOCUMENTATION.md) for curl examples and error classifications.
+
+### Frontend API URL
+Both local Vite development and the deployed frontend default to `https://agent-azure-phi.vercel.app/api`. Set `VITE_API_BASE_URL` in a frontend environment file or the Vercel project to override it. The backend's `CORS_ORIGINS` must include the local frontend origin (`http://localhost:5173` or `http://127.0.0.1:5173`) and the deployed frontend origin.
 
 ### AI / Vision LLM Extraction
 Set in `backend/.env` (or in **Settings**):

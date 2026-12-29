@@ -2,7 +2,7 @@
 
 This document explains the entire **Zero-Login NAAC / NBA Accreditation Evidence Agent** platform—its purpose, architecture, workflows, database design, API endpoints, frontend pages, security model, external integrations, and step-by-step setup guide.
 
-> **Backend runtime:** the API is Node.js/Express. Portal CRUD, authentication, department scoping, local uploads, review workflows, dashboards, and reports are implemented. WhatsApp webhook verification and inbound message-event storage are implemented, but media ingestion, evidence creation from WhatsApp, and outbound messages are not. OCR/LLM extraction and Cloudinary file transfer are also pending; uploaded evidence requires manual review.
+> **Backend runtime:** the API is Node.js/Express. Portal CRUD, authentication, department scoping, local uploads, review workflows, dashboards, and reports are implemented. WhatsApp webhook verification, inbound message-event storage, authenticated Meta token diagnostics, and an authenticated outbound text-message endpoint are implemented. WhatsApp media ingestion and automatic evidence creation/reminders are not. OCR/LLM extraction and Cloudinary file transfer are also pending; uploaded evidence requires manual review.
 
 ---
 
@@ -200,6 +200,8 @@ Base prefix: `/api` (Interactive Swagger UI available at `http://127.0.0.1:8000/
 ### WhatsApp Cloud API
 - `GET /api/whatsapp/webhook` — Meta webhook verification (`hub.mode`, `hub.verify_token`, `hub.challenge`)
 - `POST /api/whatsapp/webhook` — Validates and stores inbound WhatsApp message events; it does not download media or create evidence records
+- `GET /api/whatsapp/diagnostics` (Admin/IQAC) — Makes a live, read-only Meta Graph API request using `process.env.WHATSAPP_ACCESS_TOKEN`; returns sanitized HTTP status, phone number ID, diagnosis, and Meta error code/message. It never sends a message. The diagnostic and send routes do not use tokens stored in Admin Settings.
+- `POST /api/whatsapp/send` (Admin/IQAC) — Sends an explicitly requested text message through the Meta messages API. This endpoint sends a real message.
 - `GET /api/whatsapp/status` (Admin/IQAC) — Integration status & recent webhook messages
 
 ### Approvals, Missing Docs & Notifications
@@ -287,8 +289,10 @@ Open **`http://localhost:5173`**.
 | `AI_PROVIDER` | `openai`, `gemini`, or `disabled` | Reserved for future processing pipeline |
 | `AI_API_KEY` | API key for selected Vision LLM | Reserved for future processing pipeline |
 | `AI_MODEL` | e.g., `gpt-4o-mini` or `gemini-2.0-flash` | Reserved for future processing pipeline |
-| `WHATSAPP_PHONE_NUMBER_ID` | Meta WhatsApp Cloud API phone ID | For WhatsApp |
-| `WHATSAPP_ACCESS_TOKEN` | Meta Graph API bearer token | For WhatsApp |
+| `WHATSAPP_API_BASE_URL` | Meta Graph API origin (default `https://graph.facebook.com`) | Optional |
+| `WHATSAPP_API_VERSION` | Supported Meta Graph API version (default `v23.0`; set a currently supported version) | Optional |
+| `WHATSAPP_PHONE_NUMBER_ID` | Meta WhatsApp Cloud API phone ID | Diagnostics and sending |
+| `WHATSAPP_ACCESS_TOKEN` | Meta Graph API bearer token with WhatsApp Business permissions | Diagnostics and sending |
 | `WHATSAPP_VERIFY_TOKEN` | Token entered in Meta webhook settings | For WhatsApp |
 | `WHATSAPP_APP_SECRET` | Used to verify `X-Hub-Signature-256` headers | Recommended |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name | For Cloudinary storage |
@@ -298,12 +302,21 @@ Open **`http://localhost:5173`**.
 ### WhatsApp Cloud API: Setup and Test
 
 1. Create an app at [Meta for Developers](https://developers.facebook.com/) and add the **WhatsApp** product.
-2. Open **WhatsApp > API Setup**. For initial testing, use Meta's test sender and copy its **Phone number ID** and temporary **Access token**. Add your own WhatsApp number as an allowed recipient and complete Meta's verification prompt.
-3. In `backend/.env`, set `WHATSAPP_PHONE_NUMBER_ID` to the ID from Meta (not the displayed phone number), `WHATSAPP_ACCESS_TOKEN` to the token, and `WHATSAPP_VERIFY_TOKEN` to a random string you choose. Set `WHATSAPP_APP_SECRET` to the app secret from **App settings > Basic**. Keep these values private and do not commit `.env`.
-4. Restart the backend so it loads the new environment values. The temporary Meta token is for testing and expires; use a properly provisioned long-lived token for a deployed integration.
+2. Open **WhatsApp > API Setup**. For initial testing, use Meta's test sender and copy its **Phone number ID** and temporary **Access token**. Add your own WhatsApp number as an allowed recipient and complete Meta's verification prompt. Ensure the System User token has `whatsapp_business_management` for diagnostics and `whatsapp_business_messaging` for sending.
+3. Locally, set `WHATSAPP_PHONE_NUMBER_ID` to Meta's ID (not the displayed phone number), `WHATSAPP_ACCESS_TOKEN` to the token, `WHATSAPP_VERIFY_TOKEN` to a random string you choose, and `WHATSAPP_APP_SECRET` to the app secret from **App settings > Basic** in `backend/.env`. Use a currently supported `WHATSAPP_API_VERSION` (default `v23.0`). Keep secrets private and never commit `.env`.
+4. For Vercel, add the same variable names separately under the backend project's **Settings > Environment Variables**, scoped to the intended deployment environment, then redeploy. Vercel does not read the local `.env`. Use a long-lived System User token for deployment; temporary Meta tokens expire.
 5. Meta must be able to reach the backend over public HTTPS. For local development, expose the backend with an HTTPS tunnel. In the Meta app's WhatsApp webhook settings, enter `https://<public-host>/api/whatsapp/webhook` as the callback URL and the same `WHATSAPP_VERIFY_TOKEN` as the verify token. Verify the callback and subscribe to the **messages** field.
 6. From the allowed recipient phone, send a message to Meta's test sender. The current backend stores the incoming message event; it does not download attachments or create evidence from the message.
-7. Sign in as Admin or IQAC and check `GET /api/whatsapp/status` (or the WhatsApp integration status in Settings, if shown). A received event should appear in recent messages. Meta's own **Send message** control tests Meta's test sender; it does not test sending from this application.
+7. Sign in as Admin or IQAC, then call `GET /api/whatsapp/diagnostics` with the login JWT. Success means this backend actually authenticated a GET request to the configured Meta phone-number endpoint. The response never includes the token or App Secret. `GET /api/whatsapp/status` shows recent inbound events. Meta's own **Send message** control tests Meta's sender; it does not test this application's outbound endpoint.
+8. To explicitly send a real text message, call `POST /api/whatsapp/send` with an Admin/IQAC JWT and JSON `{"to":"15551234567","message":"Test message"}`. Use a permitted test recipient; outside Meta's customer-service window, an approved message template is required. Do not use this endpoint for diagnostics.
+
+Example local diagnostic request (replace the JWT; never put the Meta token in this request):
+
+```bash
+curl -H "Authorization: Bearer <admin-or-iqac-jwt>" http://127.0.0.1:8000/api/whatsapp/diagnostics
+```
+
+For deployment, run the same request against `https://<backend-domain>/api/whatsapp/diagnostics`. Configure local and Vercel environment values independently; a successful health check does not validate Meta credentials.
 
 Register faculty recipient numbers in **Faculty Registry** in international format with country code and digits only, without `+`, spaces, or hyphens (for example, `919876543210`). This faculty phone number is separate from Meta's Phone number ID.
 
@@ -314,11 +327,11 @@ Register faculty recipient numbers in **Faculty Registry** in international form
 - Express API with JWT authentication, role/department access checks, MongoDB persistence, and seeded demo data.
 - Portal-based evidence upload with validation and local storage, evidence metadata management, authenticated file preview/download, and manual approval/review workflows.
 - Dashboard summaries, configurable criteria records, missing-document records, audit/activity views, and Excel/PDF report exports.
-- WhatsApp webhook verification, optional Meta signature verification, inbound message-event deduplication/storage, and an authenticated integration status endpoint.
+- WhatsApp webhook verification/signature checks, inbound event deduplication/storage, sanitized live Meta credential diagnostics, and an authenticated text-message send endpoint.
 
 ### Pending
 - WhatsApp media download and processing, mapping the sender to faculty, and creating evidence records from inbound messages.
-- Outbound WhatsApp messages, acknowledgements, approved message templates, reminder delivery, and delivery-status handling. Reminder attempts currently get recorded but are not sent.
+- Automatic acknowledgement messages, approved-template workflows, automatic missing-document reminder delivery, and delivery-status updates. The explicit text send endpoint does not yet support template messages.
 - OCR and Vision LLM processing, automatic document classification/criteria mapping, and AI-assisted metadata extraction.
 - Cloudinary file transfer; portal uploads currently use local backend storage.
 - End-to-end integration testing and production deployment configuration, including a stable HTTPS webhook, persistent file storage/backups, production secrets, and replacement of demo credentials.
